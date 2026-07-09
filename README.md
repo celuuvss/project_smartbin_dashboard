@@ -65,7 +65,7 @@ Contoh sketch ada di `esp32_contoh/kirim_kapasitas.ino`. Sketch ini:
 {
   "organik": 75,
   "anorganik": 40,
-  "residu": 20
+  "anorganik": 40
 }
 ```
 
@@ -83,7 +83,7 @@ Kamu bisa test endpoint ini tanpa Arduino dulu pakai `curl`:
 ```bash
 curl -X POST http://localhost:5000/api/kapasitas \
   -H "Content-Type: application/json" \
-  -d '{"organik": 75, "anorganik": 40, "residu": 20}'
+  -d '{"organik": 75, "anorganik": 40}'
 ```
 
 ## 3. Kalau Backend Arduino-nya Bukan ESP32 (Serial USB)
@@ -107,7 +107,7 @@ juga — modelnya akan mirip, hanya sumber datanya beda (Serial, bukan WiFi).
   variabel `POLL_INTERVAL_MS` (default 5 detik).
 - **Menu sidebar, warna, dsb** ada di `templates/index.html` dan
   `static/css/style.css` — sudah dibuat semirip mungkin dengan desain
-  yang diberikan (kartu Organik/Anorganik/Residu, grafik, status
+  yang diberikan (kartu Organik/Anorganik, grafik, status
   real-time, riwayat klasifikasi, notifikasi).
 
 ## 5. Yang Masih Perlu Dilengkapi Sesuai Kebutuhan Proyekmu

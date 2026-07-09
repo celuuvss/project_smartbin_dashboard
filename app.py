@@ -73,8 +73,7 @@ def terima_kapasitas():
     Contoh payload JSON dari Arduino:
     {
         "organik": 75,
-        "anorganik": 40,
-        "residu": 20
+        "anorganik": 40
     }
     """
     payload = request.get_json(silent=True)
@@ -84,14 +83,13 @@ def terima_kapasitas():
     try:
         organik = int(payload["organik"])
         anorganik = int(payload["anorganik"])
-        residu = int(payload["residu"])
     except (KeyError, ValueError, TypeError):
-        return jsonify({"status": "error", "message": "Field organik/anorganik/residu wajib diisi angka"}), 400
+        return jsonify({"status": "error", "message": "Field organik/anorganik wajib diisi angka"}), 400
 
-    db.simpan_kapasitas(organik, anorganik, residu)
+    db.simpan_kapasitas(organik, anorganik)
 
     # Buat notifikasi otomatis kalau ada bin yang penuh
-    for nama, nilai in [("Organik", organik), ("Anorganik", anorganik), ("Residu", residu)]:
+    for nama, nilai in [("Organik", organik), ("Anorganik", anorganik)]:
         if nilai >= BATAS_PENUH:
             db.buat_notifikasi(
                 "warning",
@@ -149,12 +147,11 @@ def dashboard_data():
     terbaru = db.ambil_kapasitas_terbaru()
     if terbaru is None:
         # Data default kalau ESP32 belum pernah mengirim apapun
-        terbaru = {"organik": 0, "anorganik": 0, "residu": 0, "waktu": "-"}
+        terbaru = {"organik": 0, "anorganik": 0, "waktu": "-"}
 
     organik = terbaru["organik"]
     anorganik = terbaru["anorganik"]
-    residu = terbaru["residu"]
-    rata2 = round((organik + anorganik + residu) / 3)
+    rata2 = round((organik + anorganik) / 2)
 
     history = db.ambil_kapasitas_history(limit=24)
     klasifikasi = db.ambil_klasifikasi_terbaru(limit=6)
@@ -164,14 +161,12 @@ def dashboard_data():
         "kapasitas": {
             "organik": {"persen": organik, "status": status_dari_persen(organik)},
             "anorganik": {"persen": anorganik, "status": status_dari_persen(anorganik)},
-            "residu": {"persen": residu, "status": status_dari_persen(residu)},
             "rata2": {"persen": rata2, "status": status_dari_persen(rata2)},
         },
         "grafik": {
             "waktu": [h["waktu"][-8:-3] for h in history],  # ambil jam:menit saja
             "organik": [h["organik"] for h in history],
             "anorganik": [h["anorganik"] for h in history],
-            "residu": [h["residu"] for h in history],
         },
         "klasifikasi": klasifikasi,
         "notifikasi": notifikasi,

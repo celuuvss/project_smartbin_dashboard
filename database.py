@@ -1,41 +1,82 @@
 """
 database.py
-Modul helper untuk menyimpan & mengambil data SmartBin menggunakan SQLite.
-Semua data dari Arduino/ESP32 (kapasitas sensor) dan hasil klasifikasi
-(dari kamera/ML) disimpan di sini agar bisa ditampilkan di dashboard
-dan tetap ada walau server Flask di-restart.
+Helper SQLite untuk SmartBin Dashboard dengan 2 kategori saja:
+Organik dan Anorganik.
 """
 
-import sqlite3
 import os
+import sqlite3
 from datetime import datetime
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "data", "smartbin.db")
+BASE_DIR = os.path.dirname(__file__)
+DATA_DIR = os.path.join(BASE_DIR, "data")
+DB_PATH = os.path.join(DATA_DIR, "smartbin.db")
+
+
+def _ensure_data_dir():
+    os.makedirs(DATA_DIR, exist_ok=True)
 
 
 def get_conn():
+    _ensure_data_dir()
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def init_db():
-    """Membuat tabel jika belum ada. Dipanggil sekali saat app.py start."""
-    conn = get_conn()
-    cur = conn.cursor()
+def _table_columns(cur, table_name):
+    rows = cur.execute(f"PRAGMA table_info({table_name})").fetchall()
+    return [row[1] for row in rows]
 
-    # Riwayat kapasitas tiap jenis sampah (dikirim ESP32 tiap beberapa menit)
+
+def _ensure_kapasitas_schema(cur):
+    desired_columns = ["id", "waktu", "organik", "anorganik"]
+    current_columns = _table_columns(cur, "kapasitas_log")
+
+    if not current_columns:
+        cur.execute("""
+            CREATE TABLE kapasitas_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                waktu TEXT NOT NULL,
+                organik INTEGER NOT NULL,
+                anorganik INTEGER NOT NULL
+            )
+        """)
+        return
+
+    if current_columns == desired_columns:
+        return
+
+    cur.execute("DROP TABLE IF EXISTS kapasitas_log_old")
+    cur.execute("ALTER TABLE kapasitas_log RENAME TO kapasitas_log_old")
     cur.execute("""
-        CREATE TABLE IF NOT EXISTS kapasitas_log (
+        CREATE TABLE kapasitas_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             waktu TEXT NOT NULL,
             organik INTEGER NOT NULL,
-            anorganik INTEGER NOT NULL,
-            residu INTEGER NOT NULL
+            anorganik INTEGER NOT NULL
         )
     """)
 
-    # Riwayat klasifikasi sampah (dikirim modul kamera/ML, mis. ESP32-CAM)
+    old_columns = set(_table_columns(cur, "kapasitas_log_old"))
+    if {"waktu", "organik", "anorganik"}.issubset(old_columns):
+        cur.execute("""
+            INSERT INTO kapasitas_log (waktu, organik, anorganik)
+            SELECT waktu, organik, anorganik
+            FROM kapasitas_log_old
+            ORDER BY id
+        """)
+
+    cur.execute("DROP TABLE kapasitas_log_old")
+
+
+def init_db():
+    """Membuat tabel jika belum ada dan menyesuaikan schema kapasitas lama."""
+    conn = get_conn()
+    cur = conn.cursor()
+
+    _ensure_kapasitas_schema(cur)
+
     cur.execute("""
         CREATE TABLE IF NOT EXISTS klasifikasi_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -47,75 +88,26 @@ def init_db():
         )
     """)
 
-    # Notifikasi sistem (otomatis dibuat oleh backend saat kondisi tertentu)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS notifikasi (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             waktu TEXT NOT NULL,
-            tipe TEXT NOT NULL,          -- warning | info | success
+            tipe TEXT NOT NULL,
             judul TEXT NOT NULL,
             pesan TEXT NOT NULL,
             dibaca INTEGER DEFAULT 0
         )
     """)
 
-    # Seed data if database is brand new
-    cur.execute("SELECT COUNT(*) FROM kapasitas_log")
-    if cur.fetchone()[0] == 0:
-        from datetime import timedelta
-        base_time = datetime.now()
-        
-        # Seed Kapasitas
-        kapasitas_seed = [
-            (11, 77, 50, 25),
-            (10, 75, 48, 23),
-            (9, 68, 38, 18),
-            (8, 63, 40, 20),
-            (7, 70, 42, 17),
-            (6, 78, 45, 15),
-            (5, 78, 50, 12),
-            (4, 80, 48, 14),
-            (3, 82, 45, 18),
-            (2, 80, 42, 22),
-            (1, 78, 45, 23),
-            (0, 75, 40, 20)
-        ]
-        for diff_hours, org, anorg, res in kapasitas_seed:
-            t = (base_time - timedelta(hours=diff_hours)).strftime("%Y-%m-%d %H:%M:%S")
-            cur.execute("INSERT INTO kapasitas_log (waktu, organik, anorganik, residu) VALUES (?, ?, ?, ?)", (t, org, anorg, res))
-            
-        # Seed Klasifikasi
-        klasifikasi_seed = [
-            (10, "Sisa Makanan", "Organik", 97.2),
-            (8, "Sedotan Plastik", "Anorganik", 91.4),
-            (6, "Kertas", "Anorganik", 93.1),
-            (4, "Botol Plastik", "Anorganik", 96.3),
-            (2, "Kulit Pisang", "Organik", 98.7)
-        ]
-        for diff_minutes, nama, jenis, conf in klasifikasi_seed:
-            t = (base_time - timedelta(minutes=diff_minutes)).strftime("%Y-%m-%d %H:%M:%S")
-            cur.execute("INSERT INTO klasifikasi_log (waktu, nama_objek, jenis, confidence, gambar_url) VALUES (?, ?, ?, ?, ?)", (t, nama, jenis, conf, ""))
-            
-        # Seed Notifikasi
-        notif_seed = [
-            (12, "info", "Data berhasil diperbarui", "Data kapasitas telah diperbarui"),
-            (7, "success", "Sistem Berjalan Normal", "Semua sistem berfungsi dengan baik"),
-            (4, "info", "Sampah Anorganik Aman", "Kapasitas dalam kondisi aman"),
-            (2, "warning", "Kapasitas Organik Hampir Penuh", "Harap segera lakukan pengangkutan")
-        ]
-        for diff_minutes, tipe, judul, pesan in notif_seed:
-            t = (base_time - timedelta(minutes=diff_minutes)).strftime("%Y-%m-%d %H:%M:%S")
-            cur.execute("INSERT INTO notifikasi (waktu, tipe, judul, pesan) VALUES (?, ?, ?, ?)", (t, tipe, judul, pesan))
-
     conn.commit()
     conn.close()
 
 
-def simpan_kapasitas(organik, anorganik, residu):
+def simpan_kapasitas(organik, anorganik):
     conn = get_conn()
     conn.execute(
-        "INSERT INTO kapasitas_log (waktu, organik, anorganik, residu) VALUES (?, ?, ?, ?)",
-        (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), organik, anorganik, residu),
+        "INSERT INTO kapasitas_log (waktu, organik, anorganik) VALUES (?, ?, ?)",
+        (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), organik, anorganik),
     )
     conn.commit()
     conn.close()
@@ -123,24 +115,22 @@ def simpan_kapasitas(organik, anorganik, residu):
 
 def ambil_kapasitas_terbaru():
     conn = get_conn()
-    row = conn.execute(
-        "SELECT * FROM kapasitas_log ORDER BY id DESC LIMIT 1"
-    ).fetchone()
+    row = conn.execute("SELECT * FROM kapasitas_log ORDER BY id DESC LIMIT 1").fetchone()
     conn.close()
     return dict(row) if row else None
 
 
 def ambil_kapasitas_history(limit=24):
-    """Ambil N data terakhir untuk grafik (urut waktu naik)."""
     conn = get_conn()
     rows = conn.execute(
-        "SELECT * FROM kapasitas_log ORDER BY id DESC LIMIT ?", (limit,)
+        "SELECT * FROM kapasitas_log ORDER BY id DESC LIMIT ?",
+        (limit,),
     ).fetchall()
     conn.close()
-    return [dict(r) for r in reversed(rows)]
+    return [dict(row) for row in reversed(rows)]
 
 
-def simpan_klasifikasi(nama_objek, jenis, confidence, gambar_url=None):
+def simpan_klasifikasi(nama_objek, jenis, confidence, gambar_url):
     conn = get_conn()
     conn.execute(
         "INSERT INTO klasifikasi_log (waktu, nama_objek, jenis, confidence, gambar_url) VALUES (?, ?, ?, ?, ?)",
@@ -150,13 +140,14 @@ def simpan_klasifikasi(nama_objek, jenis, confidence, gambar_url=None):
     conn.close()
 
 
-def ambil_klasifikasi_terbaru(limit=10):
+def ambil_klasifikasi_terbaru(limit=6):
     conn = get_conn()
     rows = conn.execute(
-        "SELECT * FROM klasifikasi_log ORDER BY id DESC LIMIT ?", (limit,)
+        "SELECT * FROM klasifikasi_log ORDER BY id DESC LIMIT ?",
+        (limit,),
     ).fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    return [dict(row) for row in rows]
 
 
 def buat_notifikasi(tipe, judul, pesan):
@@ -169,10 +160,11 @@ def buat_notifikasi(tipe, judul, pesan):
     conn.close()
 
 
-def ambil_notifikasi_terbaru(limit=10):
+def ambil_notifikasi_terbaru(limit=6):
     conn = get_conn()
     rows = conn.execute(
-        "SELECT * FROM notifikasi ORDER BY id DESC LIMIT ?", (limit,)
+        "SELECT * FROM notifikasi ORDER BY id DESC LIMIT ?",
+        (limit,),
     ).fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    return [dict(row) for row in rows]

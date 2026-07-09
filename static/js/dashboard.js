@@ -23,14 +23,13 @@ function jenisTagClass(jenis) {
   const j = (jenis || "").toLowerCase();
   if (j === "organik") return "jenis-organik";
   if (j === "anorganik") return "jenis-anorganik";
-  return "jenis-residu";
+  return "jenis-anorganik";
 }
 
 function updateCards(kapasitas) {
   const map = [
     ["organik", "val-organik", "status-organik", "bar-organik", "pct-organik", "rt-organik", "rt-status-organik"],
     ["anorganik", "val-anorganik", "status-anorganik", "bar-anorganik", "pct-anorganik", "rt-anorganik", "rt-status-anorganik"],
-    ["residu", "val-residu", "status-residu", "bar-residu", "pct-residu", "rt-residu", "rt-status-residu"],
   ];
 
   map.forEach(([key, valId, statusId, barId, pctId, rtValId, rtStatusId]) => {
@@ -64,13 +63,17 @@ function updateCards(kapasitas) {
 function updateAlert(kapasitas) {
   const box = document.getElementById("alert-box");
   const text = document.getElementById("alert-text");
-  const penuh = Object.entries(kapasitas).find(
-    ([key, val]) => key !== "rata2" && (val.status === "Penuh" || val.status === "Sedang")
-  );
-  if (penuh && penuh[1].persen >= 70) {
+  const bins = [
+    ["organik", "Organik"],
+    ["anorganik", "Anorganik"],
+  ];
+  const penuh = bins.find(([key]) => {
+    const data = kapasitas[key];
+    return data && (data.status === "Penuh" || data.status === "Sedang") && data.persen >= 70;
+  });
+  if (penuh) {
     box.style.display = "block";
-    const nama = penuh[0].charAt(0).toUpperCase() + penuh[0].slice(1);
-    text.textContent = `Kapasitas sampah ${nama.toLowerCase()} hampir penuh! Segera lakukan pengangkutan.`;
+    text.textContent = `Kapasitas sampah ${penuh[1].toLowerCase()} hampir penuh! Segera lakukan pengangkutan.`;
   } else {
     box.style.display = "none";
   }
@@ -140,17 +143,6 @@ function updateLineChart(grafik) {
       pointBorderColor: "#ffffff",
       pointBorderWidth: 2,
     },
-    { 
-      label: "Residu", 
-      data: grafik.residu, 
-      borderColor: "#9ca3af", 
-      backgroundColor: "transparent", 
-      tension: 0.35, 
-      pointRadius: 4,
-      pointBackgroundColor: "#9ca3af",
-      pointBorderColor: "#ffffff",
-      pointBorderWidth: 2,
-    },
   ];
 
   if (lineChart) {
@@ -192,12 +184,16 @@ function updateKlasifikasiTable(rows) {
   body.innerHTML = rows.map((r) => {
     // Show full timestamp for riwayat e.g. 10:30:21
     const waktuFormatted = r.waktu.split(" ")[1] || r.waktu;
+    const confidence = Number(r.confidence || 0);
+    const gambarHtml = r.gambar_url
+      ? `<img src="${r.gambar_url}" class="capture-thumb" alt="${r.nama_objek || 'Klasifikasi'}">`
+      : '<span class="img-placeholder"></span>';
     return `<tr>
       <td>${waktuFormatted}</td>
-      <td><span class="img-placeholder"></span></td>
+      <td>${gambarHtml}</td>
       <td>${r.nama_objek}</td>
       <td><span class="jenis-tag ${jenisTagClass(r.jenis)}">${r.jenis}</span></td>
-      <td>${r.confidence.toFixed(1)}%</td>
+      <td>${confidence.toFixed(1)}%</td>
     </tr>`;
   }).join("");
 }
